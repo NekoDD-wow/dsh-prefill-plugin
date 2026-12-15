@@ -98,7 +98,7 @@ test('重拼：常驻删光 ⇒ 整段拿掉；原来没有这段 ⇒ 追加末�
 
 test('确认闸门：常驻改动先弹提示，确认后落盘 + 重拼系统提示（overrides.sections）', () => {
   const editLore = cut2("      const editLore = (nextEntries, confirmed = false) => {", "      const patchLoreEntry =")
-  assert.match(editLore, /constantLorePrint\(nextEntries\) !== constantLorePrint\(loreEntries\)/)
+  assert.match(editLore, /confirmed === true \|\| constantLorePrint\(nextEntries\) !== constantLorePrint\(persistedEntries\)/)
   assert.match(editLore, /state\?\.ui\?\.loreConstWarn !== true/)
   assert.match(editLore, /setLoreConstPending\(\{ entries: nextEntries \}\)/)
   assert.match(editLore, /if \(splice\) await applyConstantLore\(nextEntries\)/)

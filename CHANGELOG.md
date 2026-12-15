@@ -5,6 +5,19 @@
 > **项目状态（2026-11-21）**：思考前缀 + 工具代理（`reasoning-prefix.js`）**已冻结** —— 保留为实验性功能（默认关、代码与面板都在，已装用户可继续用），但不再加新功能、不再做兼容性适配；后续版本只维护插件其他部分。
 
 
+## 0.22.1 — 2026-12-15
+- **适配 DSH `0.3.0-rc.2`（向下兼容 `0.2.x`）**。
+  - **官方兼容门控**：`package.json` 新增 `engines.dsh: ">=0.2.0-rc.1 <0.4.0"`（适配 `0.3.0` `dsh-app-boot` 兼容检查），同时在 `dshReleases` 增记 `0.3.0-rc.2`。
+  - **解决 `chat` / `minimal` 预设 `complete: true` 碰撞并修复 R14 自检**：修复 `gate.js` `step()` 自检漏写 `.service` 及传入旧 `entry` 导致活闩锁未清理 `completeDisposer` 的缺陷；`mountPerNameWipe` 扩展覆盖 `layers.merge(agent, ...)` 与预设层，遇 `chat` / `minimal` 内置独占人格段时以非 `complete` 空段遮蔽父层并自动降级，补挂改写段保留 `interpolateOk()` 防未知变量报错；监听 `agent-preset/selected` 事件，空会话切换预设时自动清旧冲突并重探测。
+  - **预设作用域与 `0.3.0` 注册表改形适配**：冷启动预加载闸门内核，`tools()` / `injections()` / `orderOf()` / `knownInjectionNames()` 合并扫描全局层与 `agentPresets` 预设父层（刻意排除 agent 本层，官方预设段不再误报、第三方偷偷塞入 agent 作用域的注入仍会被检出）；双向兼容 `0.3.0` 的 `layer.sections` 数组形态、`tools.names(agent).restrictable` 与 `system-prompt/assemble` 无 `tools` 瀑布（改由 `toolStep.declarations` / `tools.visible()` 记录，受控档与来源包拦工具同步经 `tools.restrict({ deny })` 真实生效）。
+  - **新增 `0.3.0-rc.2` 官方注入渠道**：核心来源包与已登记清单补充 `plan:status`、`timeline:planning`、`timeline:maintenance`、`timeline:state`、`tool-exec-host:current` 以及 `latest-reminder`、`plugin-reference`、`session-auto-resume`、`timeline-priority`、`repeat-tool-reminder`、`cua-activity`、`cua-held-inputs`、`cua-inputs-released`。
+  - **样式 Token 清理**：替换 `client.js` 中 16 处 `0.3.0` 未定义的 `--dsw-alias-border-secondary` 为 `--dsw-alias-border-l2`。
+- **专项 P0 稳定性与数据安全修复**。
+  - **状态文件保护与原子写**：`writeState` 改用同目录临时文件 + `renameSync` 原子落盘；`state.json` 损坏时 `patchState` 拒绝以默认状态覆写保护原文件，`envelope()` / `envelopeFor()` 返回 `ok: false`。
+  - **`BLOCKERS` 换代与卸载清理**：根 `system-prompt/assemble` 监听器绑定 `ctx`，换代先撤旧监听；导出 `disposeBlockers()` 并在插件 `ctx.effect` 卸载时清理。
+  - **其余并发与一致性修复**：`envelopeFor` 的 `sandboxView` 统一经 `applyEnabled()` 折算且 `armed` 保留通配 `'*'`；顶栏 `SessionModeBadge` 打开卡片改为原子 `sessionPatch`；常驻世界书 `editLore` 改为与落盘 `state.lore` 对比避免确认后跳过重拼系统提示；`turn/end` 与 `agent/disposed` 清理 `openTurn` 并兑现 `pendingReprime`。
+- **验证**：新增 `tests/dsh-030-compat.test.mjs`（9 组回归），全量单测 **984 项 / 983 pass / 1 skip / 0 fail**；隔离 `dsh@0.3.0-rc.2` 实机无头验证通过（零兼容告警，冷启动目录 41 工具 / 26 段 / 8 上下文，0 `pageerror` / 0 按钮重叠）。
+
 ## 0.22.0 — 2026-11-27
 - **性能：开卡与写路径全面瘦身（`/state?slim` + `sessionPatch` + `/draft` / `/packs` 去全量回包）**。
   - 服务端 `/state` 新增只读 `slim` 投影与按会话增量写 `sessionPatch`，`/draft` 与 `/packs` 写操作不再回传整份 state envelope；实机无头对照：开卡 30s 解码流量 **`7.14 MB → 0.19 MB`（-97.3%）**，弱网（1 Mbps / 200 ms RTT）`POST /packs` 从 `1.25 MB` 降至 **`347 B`（~260 ms）**。

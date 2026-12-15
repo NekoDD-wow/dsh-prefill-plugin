@@ -47,6 +47,14 @@ export const KNOWN_MESSAGE_KINDS = [
   'model-notice',
   'compact-checkpoint',
   'action-cards',
+  'latest-reminder',
+  'plugin-reference',
+  'session-auto-resume',
+  'timeline-priority',
+  'repeat-tool-reminder',
+  'cua-activity',
+  'cua-held-inputs',
+  'cua-inputs-released',
 ]
 
 function previewOf(content) {

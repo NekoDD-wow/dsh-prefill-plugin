@@ -2,7 +2,7 @@
 
 DSH（DeepSeek Harness）Web 端「预填装」插件：在会话开始前为模型准备好系统提示、开场对话、每轮注入提醒、角色卡与会话沙盒；所有功能集中在同一张弹出卡片里，**每一项都可单独停用并保留内容**。
 
-> 适配 DSH `0.2.x`（`package.json` 已覆盖 `0.1.7-rc.2` 至 `0.2.2-rc.5`）· 当前版本 **[v0.22.0](https://github.com/NekoDD-wow/dsh-prefill-plugin/releases)** · [更新日志](CHANGELOG.md)
+> 适配 DSH `0.2.x` 与 `0.3.0-rc.2`（`engines.dsh: ">=0.2.0-rc.1 <0.4.0"`）· 当前版本 **[v0.22.1](https://github.com/NekoDD-wow/dsh-prefill-plugin/releases)** · [更新日志](CHANGELOG.md)
 >
 > **状态说明**：实验功能「思考前缀 + 工具代理（`reasoning-prefix.js`）」已于 2026-11-21 冻结（保留可用、默认关闭、不再新增功能或适配），详见 [思考前缀文档](docs/reasoning-prefix.md)。
 
@@ -67,7 +67,7 @@ dsh plugin --profile web add /clone下来的绝对路径/dsh-prefill-plugin
 ## 开发与许可
 
 ```bash
-npm test        # node --test tests/*.test.mjs（975 项 / 974 pass / 1 skip）
+npm test        # node --test tests/*.test.mjs（984 项 / 983 pass / 1 skip）
 ```
 
 模块文件与本地数据路径（`state.json` / `.dsh-prefill/`）见 [文件与数据路径](docs/guide.md#文件与数据路径)。

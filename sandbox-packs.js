@@ -10,10 +10,17 @@
  * 排在会话 / 全局显式规则之后、档位默认之前（见 sandbox.js decide）。
  *
  * ── 内置包的名字从哪来（不是猜的）────────────────────────────────────────────────
- * 全部取自 `@deepseek-ai/*@0.2.2-rc.3` 的发布包源码（本机 `app.asar` 内同版本包，路径为包内 `lib/index.js:行号`）。
+ * 全部取自 `@deepseek-ai/*` 官方发布包源码（`0.2.2-rc.3` 基准 + `0.3.0-rc.2` 增量核对）。
  * 0.2.1-rc.5 → 0.2.2-rc.3 的官方注入渠道 diff 见 docs/调查报告-官方注入渠道-0.2.2-rc.3.md：
  * 新增 1 个消息来源（`action-cards`）、1 个 required 上下文（`subagent:identity`）、3 个 tool:* 段（通配符已覆盖）；
  * Agent Teams 转正（`dsh-experimental-*` → `dsh-agent-team` / `dsh-tool-agent-team`），并删掉 `team:identity` / `spawn_teammate`。
+ * 0.2.2-rc.5 → 0.3.0-rc.2 新增官方渠道（实测源码核对）：
+ *   · 段：`plan:status`（dsh-plan-mode）、`timeline:planning`（dsh-timeline）；
+ *   · 上下文：`timeline:maintenance` / `timeline:state`（dsh-timeline）、`tool-exec-host:current`（dsh-tool-exec-host）；
+ *   · 消息：`latest-reminder`（dsh-latest-reminder，chat 预设）、`plugin-reference`（dsh-plugin-manager）、
+ *     `session-auto-resume`（dsh-session-auto-resume）、`timeline-priority`（dsh-timeline）、
+ *     `repeat-tool-reminder`（dsh-repeat-tool-reminder）、`cua-activity`（dsh-cua-windows）、
+ *     `cua-held-inputs` / `cua-inputs-released`（dsh-cua）。
  *
  * Agent Teams（0.2.2-rc.3 起官方转正：官方 bundle 行 `agent-team` + `tool-agent-team`）：
  *   · dsh-tool-agent-team:140  段 `team:policy`（agent 自己作用域注册）
@@ -90,6 +97,8 @@ export const BUILTIN_PACKS = Object.freeze([
       { section: 'context:file-reference', exact: true },
       { section: 'ui:*' },
       { section: 'plan:policy', exact: true },
+      { section: 'plan:status', exact: true },
+      { section: 'timeline:planning', exact: true },
       { section: 'mcp:*' },
       { section: 'mcp-resource-servers', exact: true },
       { section: 'app:web-surface', exact: true },
@@ -110,6 +119,9 @@ export const BUILTIN_PACKS = Object.freeze([
       { context: 'tool:*' },
       { context: 'harness:source', exact: true },
       { context: 'app:web-surface', exact: true },
+      { context: 'timeline:maintenance', exact: true },
+      { context: 'timeline:state', exact: true },
+      { context: 'tool-exec-host:current', exact: true },
       ...[
         'runtime-context',
         'agent-instructions',
@@ -134,6 +146,14 @@ export const BUILTIN_PACKS = Object.freeze([
         'cordis-host-runner',
         'webhook',
         'action-cards',
+        'latest-reminder',
+        'plugin-reference',
+        'session-auto-resume',
+        'timeline-priority',
+        'repeat-tool-reminder',
+        'cua-activity',
+        'cua-held-inputs',
+        'cua-inputs-released',
       ].map((kind) => ({ kind, exact: true })),
     ],
   },

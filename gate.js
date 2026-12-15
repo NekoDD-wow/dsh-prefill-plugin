@@ -63,14 +63,82 @@ function allowKindsFor(state, sessionId) {
 }
 
 /**
+ * 读取 DSH 0.3.0+ 的活跃 agent preset 作用域键（默认预设排最前；0.2.x 没有该服务 ⇒ 空数组）。
+ * 预设层是官方把 agent plane 工具/提示段移出全局层后的实际注册位置（`dsh-agent-preset-registry`），
+ * 不包含各会话自己的 agent 作用域。
+ */
+function presetScopeKeys(rootCtx) {
+  const keys = []
+  const seen = new Set()
+  const add = (key) => {
+    if (key !== undefined && key !== null && !seen.has(key)) {
+      seen.add(key)
+      keys.push(key)
+    }
+  }
+  try {
+    const presets = typeof rootCtx?.get === 'function' ? rootCtx.get('agentPresets') : rootCtx?.agentPresets
+    if (presets === undefined || presets === null) return keys
+    const defs = presets.definitions
+    const defaultId = presets.defaultId
+    if (defs instanceof Map) {
+      if (typeof defaultId === 'string') add(defs.get(defaultId)?.generation?.key)
+      for (const record of defs.values()) add(record?.generation?.key)
+    }
+    const gens = presets.generations
+    if (gens instanceof Map) {
+      for (const key of gens.keys()) add(key)
+    }
+  } catch {
+    // 0.2.x 或未挂载 agentPresets：忽略。
+  }
+  return keys
+}
+
+/** 从 dsh-tools 服务读取全局 + 已挂载预设层登记的工具名（0.3.0+ 预设移入子作用域后兜底）。 */
+function registeredToolNamesFromService(rootCtx) {
+  const names = []
+  let toolService
+  try {
+    toolService = typeof rootCtx?.get === 'function' ? rootCtx.get('tools') : rootCtx?.tools
+  } catch {
+    toolService = undefined
+  }
+  if (toolService === undefined || toolService === null) return names
+  const collect = (list) => {
+    if (list === undefined || list === null) return
+    try {
+      for (const name of list) {
+        if (typeof name === 'string' && name !== '') names.push(name)
+      }
+    } catch {
+      // 忽略异常迭代器。
+    }
+  }
+  try {
+    if (typeof toolService.layers?.global?.names === 'function') collect(toolService.layers.global.names())
+    for (const key of presetScopeKeys(rootCtx)) {
+      const layer = typeof toolService.layers?.peek === 'function' ? toolService.layers.peek(key) : undefined
+      if (typeof layer?.names === 'function') collect(layer.names())
+      else if (typeof toolService.names === 'function') collect(toolService.names(key)?.known)
+    }
+    if (names.length === 0 && typeof toolService.names === 'function') collect(toolService.names(undefined)?.known)
+  } catch {
+    // 拿不到就算了。
+  }
+  return names
+}
+
+/**
  * 工具放行的清单与策略（"不改工具说明，只管能不能用"）。
  *
  * 为什么不能直接把用户勾的名字丢给 `tools.restrict({allow})`：
- * 官方实现遇到**未知名字会抛错**（`dsh-tools:2908`），一个过期/拼错的名字就会让
- * 该会话的整条挂载链挂掉。所以先用 `view(scope).restrictableNames` 求交集。
+ * 官方实现遇到**未知名字会抛错**（`dsh-tools:2908` / `0.3.0:584`），一个过期/拼错的名字就会让
+ * 该会话的整条挂载链挂掉。所以先用 `names(scope).restrictable`（0.3.0+）或 `view(scope).restrictableNames`（0.2.x）求交集。
  */
 export function tools(rootCtx) {
   const catalog = new Set(TOOL_REGISTRY)
+  for (const name of registeredToolNamesFromService(rootCtx)) catalog.add(name)
   const sessions = {}
   for (const [id, assembly] of ASSEMBLIES) {
     const names = Array.isArray(assembly.toolNames) ? assembly.toolNames : []
@@ -80,15 +148,38 @@ export function tools(rootCtx) {
   return { catalog: [...catalog].sort(), sessions }
 }
 
-/** 该 agent 允许放行的全局工具名（官方 restrict 的白名单；拿不到就返回空=不设限）。 */
+/** 该 agent 允许放行的继承工具名（官方 restrict 的白名单；同时兼容 0.3.0 `names()` 与 0.2.x `view()`）。 */
 function restrictableToolNames(toolService, agent) {
   try {
+    if (typeof toolService?.names === 'function') {
+      const names = toolService.names(agent)?.restrictable
+      if (names instanceof Set) return [...names]
+      if (Array.isArray(names)) return names
+    }
     const view = typeof toolService?.view === 'function' ? toolService.view(agent) : undefined
     const names = view?.restrictableNames
     if (names instanceof Set) return [...names]
     if (Array.isArray(names)) return names
   } catch {
     // 忽略。
+  }
+  return []
+}
+
+/** 0.3.0+ `system-prompt/assemble` 瀑布不再携带 `tools` 时，从 toolService 读本作用域可见工具名。 */
+function visibleToolNames(toolService, scope) {
+  if (toolService === undefined || toolService === null) return []
+  try {
+    if (typeof toolService.visible === 'function') {
+      const map = toolService.visible(scope)
+      if (map instanceof Map) return [...map.keys()].filter((name) => typeof name === 'string' && name !== '')
+    }
+    if (typeof toolService.getAll === 'function') {
+      const list = toolService.getAll(scope)
+      if (Array.isArray(list)) return list.map((tool) => tool?.name).filter((name) => typeof name === 'string' && name !== '')
+    }
+  } catch {
+    // 拿不到（如未装 root registry）就返回空。
   }
   return []
 }
@@ -129,7 +220,7 @@ function rememberConflict(sessionId, kind, message) {
     at: new Date().toISOString(),
     advice:
       kind === 'complete-section'
-        ? 'pure preset 已不再需要：请停用它，改由本插件的「纯净模式」预设接管（勾选后一键生效）'
+        ? '当前预设（如 DSH 内置 chat / minimal 或旧版 pure preset）自带独占系统提示，已自动切到逐名清空并接管；如不再需要旧版 pure preset 可直接停用'
         : '请检查是否有其它插件在同一作用域重复注册',
   }
   CONFLICTS.set(sessionId, entry)
@@ -141,27 +232,45 @@ export function conflicts() {
   return Object.fromEntries(CONFLICTS)
 }
 
+/** 清除某会话的冲突记忆（如 0.3.0+ 空会话切换 agent preset 时）。 */
+export function clearConflict(sessionId) {
+  if (typeof sessionId !== 'string' || sessionId === '') return
+  COMPLETE_CONFLICTS.delete(sessionId)
+  CONFLICTS.delete(sessionId)
+}
+
 /**
  * "逐名清空"：把 harness **已知的**段逐条清空（跳过我方要改写的那几条）。
  *
  * 与 `complete:true` 的分工：
- *   · `complete:true` = **绝对接管**整份段列表（连不认识的段也清掉），但同 scope 只能有一个，
- *     撞上 `pure` preset 的 persona 段会让 `assemble()` **直接抛错**（§9.3 的 R14，活的危险）。
- *   · 逐名清空 = 只清已知名字，安全但可能漏掉未见过的作用域局部段。
- * 默认用前者（更强），一旦探测到占用就当场换成后者（见 `step()` 的自检 + `swapToPerNameWipe`）。
+ *   · `complete:true` = **绝对接管**整份段列表（连不认识的段也清掉），但同 scope 链只能有一个，
+ *     撞上 DSH `chat` / `minimal` 或旧版 `pure` preset 的 persona 段会让 `assemble()` **直接抛错**（§9.3 的 R14）。
+ *   · 逐名清空 = 只清已知名字（含全局层、父 preset 层与已装配段），并用非 complete 空段遮蔽父层 `complete:true` 段，安全不炸。
+ * 默认用前者（更强），一旦探测到占用就当场换成后者（见 `prime()` / `step()` 的自检 + `swapToPerNameWipe`）。
  */
-function mountPerNameWipe(sp, rootCtx, agentId, overrideSectionNames, push) {
-  const known = new Set([
-    ...entryNames(globalPromptLayer(rootCtx)?.sections),
-    ...(ASSEMBLIES.get(agentId)?.sections ?? []),
-  ])
+function mountPerNameWipe(sp, rootCtx, agent, overrideSectionNames, push) {
+  const agentId = typeof agent === 'string' ? agent : agent?.id
+  const scope = typeof agent === 'object' && agent !== null ? agent : undefined
+  const known = new Set()
+  for (const layer of promptLayersForCatalog(rootCtx)) {
+    for (const name of entryNames(layer?.sections)) known.add(name)
+  }
+  try {
+    const layers = sp?.layers ?? systemPromptService(rootCtx)?.layers
+    if (scope !== undefined && typeof layers?.merge === 'function') {
+      for (const name of layers.merge(scope, (layer) => layer.sections).keys()) known.add(name)
+    }
+  } catch {
+    // 拿不到 merge 时继续用全局 + 预设 + 装配记录。
+  }
+  for (const name of ASSEMBLIES.get(agentId)?.sections ?? []) known.add(name)
   let count = 0
   for (const name of known) {
-    if (overrideSectionNames.includes(name)) continue
-    // 逐条兜住：agent 作用域里已有同名段时注册会抛 "already registered in this scope"，
+    if (typeof name !== 'string' || name === '' || name.startsWith('prefill:') || overrideSectionNames.includes(name)) continue
+    // 逐条兜住：0.2.x 下 agent 作用域里已有同名段时注册会抛 "already registered in this scope"，
     // 一条抛错不许把后面的清空（以及我方的改写段）一起带崩。
     try {
-      push(sp.section({ name, order: globalOrderOf(rootCtx, 'sections', name) ?? 1000, text: '' }))
+      push(sp.section({ name, order: orderOf(rootCtx, 'sections', name, scope) ?? 1000, text: '' }))
       count += 1
     } catch {
       // 跳过这一条。
@@ -173,7 +282,7 @@ function mountPerNameWipe(sp, rootCtx, agentId, overrideSectionNames, push) {
 /**
  * 撞上 `complete:true` 占用时的**救场**：撤掉我方那条、换成"逐名清空"，并记住这个会话。
  *
- * 调用点只在 `step()` 的自检探针 catch 里 —— 因为冲突**只在 `assemble()` 抛错**，
+ * 调用点在 `prime()` 和 `step()` 的自检探针 catch 里 —— 因为冲突**只在 `assemble()` 抛错**，
  * 注册处不会报错，"注册时 try/catch"这条路根本不成立。自检跑的正是同 scope、
  * 同一条装配路径，它抛什么循环里就会抛什么 ⇒ 在这里换掉，本轮就照常跑。
  * 返回 `{ok, wiped}` / `{ok:false, reason}`；不抛。
@@ -190,12 +299,20 @@ function swapToPerNameWipe(agent, state, api, entry, completeDisposer) {
     const keep = (disposer) => {
       if (typeof disposer === 'function') disposers.push(disposer)
     }
-    const wiped = mountPerNameWipe(sp, api.rootCtx, agent?.id, overrideSectionNames, keep)
+    const wiped = mountPerNameWipe(sp, api.rootCtx, agent, overrideSectionNames, keep)
     // 接管时改写段原本并在 complete 段里，complete 撤掉后要把它们单独补挂回来。
     const sections = overridesFor(state, agent?.id)?.sections ?? {}
     for (const [name, text] of Object.entries(sections)) {
+      const value = String(text)
       try {
-        keep(sp.section({ name, order: globalOrderOf(api.rootCtx, 'sections', name) ?? 1000, text: String(text) }))
+        keep(
+          sp.section({
+            name,
+            order: orderOf(api.rootCtx, 'sections', name, agent) ?? 1000,
+            text: value,
+            ...(interpolateOk(value) ? {} : { interpolate: false }),
+          }),
+        )
       } catch {
         // 已挂过（非接管路径）就跳过。
       }
@@ -543,19 +660,55 @@ const KNOWN_MESSAGE_KINDS = [
   'model-notice',
   'compact-checkpoint',
   'action-cards',
+  'latest-reminder',
+  'plugin-reference',
+  'session-auto-resume',
+  'timeline-priority',
+  'repeat-tool-reminder',
+  'cua-activity',
+  'cua-held-inputs',
+  'cua-inputs-released',
 ]
 
-/** 取全局 prompt 层（段 / 上下文 / 变量的真实注册名都在这里）。 */
-function globalPromptLayer(rootCtx) {
+/** 取根 ctx 上的 systemPrompt 服务。 */
+function systemPromptService(rootCtx) {
   try {
-    const service = typeof rootCtx?.get === 'function' ? rootCtx.get('systemPrompt') : rootCtx?.systemPrompt
-    return service?.layers?.global
+    return typeof rootCtx?.get === 'function' ? rootCtx.get('systemPrompt') : rootCtx?.systemPrompt
   } catch {
     return undefined
   }
 }
 
-/** NamedEntries → 名字数组（拿不到就空）。 */
+/** 取全局 prompt 层（段 / 上下文 / 变量的真实注册名都在这里）。 */
+function globalPromptLayer(rootCtx) {
+  return systemPromptService(rootCtx)?.layers?.global
+}
+
+/** 目录展示与默认基线用的 prompt 层：全局层 + 0.3.0+ 已挂载的官方预设层（不含各会话自己的层）。 */
+function promptLayersForCatalog(rootCtx) {
+  const layers = systemPromptService(rootCtx)?.layers
+  const out = []
+  const seen = new Set()
+  const add = (layer) => {
+    if (layer !== undefined && layer !== null && !seen.has(layer)) {
+      seen.add(layer)
+      out.push(layer)
+    }
+  }
+  add(layers?.global)
+  if (typeof layers?.peek === 'function') {
+    for (const key of presetScopeKeys(rootCtx)) add(layers.peek(key))
+  }
+  return out
+}
+
+/** 从段注册项取出有效定义：0.2.x 直接是定义对象，0.3.0+ 是 `Array<{ definition, disposedAt? }>`（末条生效）。 */
+function sectionDefOf(entry) {
+  if (Array.isArray(entry)) return entry.at(-1)?.definition
+  return entry
+}
+
+/** NamedEntries / Map → 名字数组（拿不到就空）。 */
 function entryNames(entries) {
   if (entries === null || entries === undefined) return []
   try {
@@ -568,41 +721,87 @@ function entryNames(entries) {
 }
 
 /**
- * 覆盖某个全局段 / 上下文时，尽量**沿用它原本的 order**。
+ * 覆盖某个全局 / 预设段或上下文时，尽量**沿用它原本的 order**。
  * 否则 scoped 注册会用自己的 order（默认 1000），把这段挪到列表末尾 ——
  * 实测踩到：改写 `harness:identity`（order -1000）后，它跑到了 persona 后面，首段不再是它。
+ * 兼容 0.3.0+：支持 `layer.sections` 的数组注册形状，并优先查当前 scope 的父级（preset）层。
  */
-function globalOrderOf(rootCtx, entriesKey, name) {
-  const layer = globalPromptLayer(rootCtx)
-  const entries = layer?.[entriesKey]
-  if (entries === undefined || entries === null || typeof entries.entries !== 'function') return undefined
+function orderOf(rootCtx, entriesKey, name, scope) {
+  const sp = systemPromptService(rootCtx)
+  const layers = sp?.layers
+  const search = []
+  const seen = new Set()
+  const push = (layer) => {
+    if (layer !== undefined && layer !== null && !seen.has(layer)) {
+      seen.add(layer)
+      search.push(layer)
+    }
+  }
   try {
-    for (const [key, value] of entries.entries()) {
-      if (key === name && Number.isFinite(value?.order)) return value.order
+    if (scope !== undefined && typeof layers?.chainLayers === 'function') {
+      const own = typeof layers.peek === 'function' ? layers.peek(scope) : undefined
+      for (const layer of [...layers.chainLayers(scope)].reverse()) {
+        if (layer !== own) push(layer)
+      }
     }
   } catch {
-    // 拿不到就用默认值。
+    // 忽略。
+  }
+  for (const layer of promptLayersForCatalog(rootCtx)) push(layer)
+  for (const layer of search) {
+    const entries = layer?.[entriesKey]
+    if (entries === undefined || entries === null) continue
+    try {
+      let value
+      if (typeof entries.get === 'function') value = entries.get(name)
+      else if (typeof entries.entries === 'function') {
+        for (const [key, item] of entries.entries()) {
+          if (key === name) {
+            value = item
+            break
+          }
+        }
+      }
+      if (value === undefined) continue
+      const def = entriesKey === 'sections' ? sectionDefOf(value) : value
+      if (Number.isFinite(def?.order)) return def.order
+    } catch {
+      // 拿不到继续查下一层。
+    }
   }
   return undefined
+}
+
+function globalOrderOf(rootCtx, entriesKey, name, scope) {
+  return orderOf(rootCtx, entriesKey, name, scope)
 }
 
 /**
  * Q17 的"可改注入"清单：`{ catalog, sessions }`。
  *
- *   catalog —— **预置清单**：消息 kind 用已知常见值；段 / 上下文取全局 prompt 层的
+ *   catalog —— **预置清单**：消息 kind 用已知常见值；段 / 上下文取全局 + 预设 prompt 层的
  *              **真实注册名**。有它，用户就能在"某条注入还没出现过"时先写好改写
  *              ⇒ 这就是"直接劫持"，不必等会话先被干扰一轮。
  *   sessions —— 每个会话**已发现**的条目（最近一轮实际进入的 kind；最近一次装配的段 / 上下文名）。
  */
 export function injections(rootCtx) {
-  const layer = globalPromptLayer(rootCtx)
+  const sections = new Set()
+  const contexts = new Set()
+  for (const layer of promptLayersForCatalog(rootCtx)) {
+    for (const name of entryNames(layer?.sections)) {
+      if (typeof name === 'string' && !name.startsWith('prefill:')) sections.add(name)
+    }
+    for (const name of entryNames(layer?.contexts)) {
+      if (typeof name === 'string' && !name.startsWith('prefill:')) contexts.add(name)
+    }
+  }
   // 工具类名字**不再排除**（用户修订）：那些段只是"说明文字"，改它不会破坏调用格式 ——
   // 真正决定调用的是 `request.header.tools` 里的参数 schema，那个我们从不碰。
   // UI 会给工具类条目标注"工具说明"，提醒别把说明删干净（删了模型就不知道有这工具）。
   const catalog = {
     messages: [...KNOWN_MESSAGE_KINDS],
-    sections: entryNames(layer?.sections).sort(),
-    contexts: entryNames(layer?.contexts).sort(),
+    sections: [...sections].sort(),
+    contexts: [...contexts].sort(),
   }
 
   const textsOf = (id) => ORIGINALS.get(id) ?? { messages: {}, sections: {}, contexts: {} }
@@ -745,6 +944,20 @@ function effectiveStateFor(state, agentId) {
  */
 const BLOCKERS = (globalThis[Symbol.for('dsh-prefill.tools-blockers')] ??= new Map())
 
+/** 卸载 / 重载时撤掉根监听器与按名阻断持有器（避免旧 ctx 闭包残留泄漏）。 */
+export function disposeBlockers() {
+  for (const [key, entry] of [...BLOCKERS]) {
+    BLOCKERS.delete(key)
+    const dispose = typeof entry === 'function' ? entry : entry?.dispose
+    try {
+      if (typeof dispose === 'function') dispose()
+    } catch {
+      // 忽略已随 ctx 释放的监听器。
+    }
+  }
+  for (const id of [...BLOCK_HOLDERS.keys()]) releaseBlockHolder(id)
+}
+
 /**
  * 纯净模式下清掉 `required: true` 的运行时上下文（issue #9）。
  *
@@ -792,35 +1005,43 @@ export function neutralizeEntries(api, scope, holder, group, match) {
   }
   const own = typeof layers.peek === 'function' ? layers.peek(scope)?.[group] : undefined
   const register = group === 'sections' ? sp?.section : sp?.context
+  const defOf = (entry) => (group === 'sections' ? sectionDefOf(entry) : entry)
   const textOf = (entry) => {
+    const def = defOf(entry)
     try {
-      return String(typeof entry?.text === 'function' ? entry.text() : entry?.text ?? '')
+      return String(typeof def?.text === 'function' ? def.text() : def?.text ?? '')
     } catch {
       return ''
     }
   }
   for (const [name, entry] of merged) {
-    if (String(name).startsWith('prefill:') || !match(name, entry)) continue
+    const def = defOf(entry)
+    if (String(name).startsWith('prefill:') || !match(name, def)) continue
     if (done.has(name)) {
       // `done` 是「这个 latch 处理过」的记忆，不等于「现在还是空的」。
       // step 的 refreshContext / agent 重建会把注册表恢复成原文；只认 done 会让
       // 重挂后的下一轮直接跳过 -> runtime-context 又漏（session-d4225a91 turn 3）。
       const ownEntry = own?.get(name)
+      const ownDef = defOf(ownEntry)
       const stillEmpty = ownEntry === entry
         ? textOf(entry) === ''
-        : ownEntry !== undefined && ownEntry.required !== true && textOf(ownEntry) === ''
+        : ownDef !== undefined && ownDef.required !== true && textOf(ownEntry) === ''
       if (stillEmpty) continue
       done.delete(name)
     }
     try {
-      if (own !== undefined && own.get(name) === entry) {
-        const original = entry.text
-        entry.text = ''
+      if (group === 'sections' && Array.isArray(entry) && typeof register === 'function') {
+        // DSH 0.3.0+ `layer.sections` 允许同作用域多次注册（后注册者生效，dispose 自动恢复前一条），
+        // 无论来自本层还是父级预设层都直接注册空段遮蔽，不直接改数组项。
+        holder.disposers.push(register.call(sp, { name, order: Number.isFinite(def?.order) ? def.order : 1000, text: '' }))
+      } else if (own !== undefined && own.get(name) === entry && def !== undefined && def !== null) {
+        const original = def.text
+        def.text = ''
         holder.disposers.push(() => {
-          if (entry.text === '') entry.text = original
+          if (def.text === '') def.text = original
         })
       } else if (typeof register === 'function') {
-        holder.disposers.push(register.call(sp, { name, order: Number.isFinite(entry.order) ? entry.order : 1000, text: '' }))
+        holder.disposers.push(register.call(sp, { name, order: Number.isFinite(def?.order) ? def.order : 1000, text: '' }))
       } else {
         continue
       }
@@ -849,35 +1070,107 @@ function releaseBlockHolder(id) {
   }
 }
 
-/** 已登记的名字：全局 prompt 层的段 / 上下文 + 常见消息来源。 */
-function knownInjectionNames(rootCtx) {
-  const layer = globalPromptLayer(rootCtx)
+/**
+ * 已登记的名字：全局 prompt 层 + 0.3.0+ 预设层（及当前 scope 的父级层，排除 agent 本层）+ 常见消息来源。
+ * 刻意排除 agent 本层：第三方插件在 `agent/created` 往 agent 作用域塞的未登记注入仍会被审计抓出，
+ * 而 DSH 官方预设层贡献的段 / 上下文不再被误报为「疑似未登记注入」。
+ */
+function knownInjectionNames(rootCtx, scope) {
+  const sections = new Set()
+  const contexts = new Set()
+  const addLayer = (layer) => {
+    if (layer === undefined || layer === null) return
+    for (const name of entryNames(layer.sections)) sections.add(name)
+    for (const name of entryNames(layer.contexts)) contexts.add(name)
+  }
+  for (const layer of promptLayersForCatalog(rootCtx)) addLayer(layer)
+  try {
+    const layers = systemPromptService(rootCtx)?.layers
+    if (scope !== undefined && typeof layers?.chainLayers === 'function') {
+      const own = typeof layers.peek === 'function' ? layers.peek(scope) : undefined
+      for (const layer of layers.chainLayers(scope)) {
+        if (layer !== own) addLayer(layer)
+      }
+    }
+  } catch {
+    // 忽略。
+  }
   return {
     messages: new Set(AUDIT_KNOWN_KINDS),
-    sections: new Set(entryNames(layer?.sections)),
-    contexts: new Set(entryNames(layer?.contexts)),
+    sections,
+    contexts,
+  }
+}
+
+/** 计算本作用域在沙盒策略下需经 `tools.restrict({ deny })` 拦掉的继承工具名（0.3.0+ 装配瀑布不控制 tools）。 */
+function deniedInheritedTools(api, scope, toolBlocks) {
+  if (toolBlocks === undefined || scope === undefined) return { toolService: undefined, denied: [] }
+  try {
+    const { tools: resolved } = resolveServices(scope, api.rootCtx)
+    const toolService = resolved?.service
+    if (typeof toolService?.restrict !== 'function') return { toolService: undefined, denied: [] }
+    const denied = restrictableToolNames(toolService, scope)
+      .filter((name) => toolBlocks.has(name))
+      .sort()
+    return { toolService, denied }
+  } catch {
+    return { toolService: undefined, denied: [] }
+  }
+}
+
+/** `agent/created` 急切同步沙盒策略的工具阻断（赶在首轮 `ToolStep.capture` 之前生效）。 */
+function syncPolicyOnPrime(api, agent, effectiveState) {
+  const id = agent?.id
+  if (typeof id !== 'string') return
+  const blocks = blocksFor(effectiveState, id, knownInjectionNames(api.rootCtx, agent))
+  const { toolService, denied } = deniedInheritedTools(api, agent, blocks.tools)
+  const signature = JSON.stringify([[...blocks.sections].sort(), [...blocks.contexts].sort(), denied])
+  let holder = BLOCK_HOLDERS.get(id)
+  if (holder !== undefined && holder.signature !== signature) {
+    releaseBlockHolder(id)
+    holder = undefined
+  }
+  if (blocks.sections.size === 0 && blocks.contexts.size === 0 && denied.length === 0) return
+  if (holder === undefined) {
+    holder = { signature, disposers: [], toolDenyMounted: false }
+    BLOCK_HOLDERS.set(id, holder)
+  }
+  neutralizeEntries(api, agent, holder, 'sections', (name) => blocks.sections.has(name))
+  neutralizeEntries(api, agent, holder, 'contexts', (name) => blocks.contexts.has(name))
+  if (denied.length > 0 && !holder.toolDenyMounted && typeof toolService?.restrict === 'function') {
+    try {
+      const dispose = toolService.restrict({ deny: denied })
+      if (typeof dispose === 'function') holder.disposers.push(dispose)
+      holder.toolDenyMounted = true
+    } catch {
+      // 忽略。
+    }
   }
 }
 
 /** 装配观察者里调用：审计作用域内注册的段 / 上下文，并按名阻断。返回过滤后的装配结果。 */
 export function applyAssemblyBlocks(api, id, scope, result, latch) {
   if (typeof id !== 'string') return result
+  const known = knownInjectionNames(api.rootCtx, scope)
   try {
     // 只记**真会进模型**的：段被本插件的 complete 段整份顶掉 / 上下文被 suppress 时，装配里列着也不算。
     const seen = {
       sections: latch?.frozenLevers?.blockSections === true ? [] : result?.sections,
       contexts: latch?.contextsSuppressed === true || latch?.frozenLevers?.blockContexts === true ? [] : result?.contexts,
     }
-    const fresh = recordFindings(id, classifyAssembly(seen, knownInjectionNames(api.rootCtx)))
+    const fresh = recordFindings(id, classifyAssembly(seen, known))
     if (fresh.length > 0) api.note({ audit: 'assembly', id, fresh })
   } catch {
     // 审计失败不影响装配。
   }
   // 读**折算过左栏开关**的视图：沙盒开关关掉后不能再按受控档 / 包开关 / 单条 deny 拦（与面板一致）。
-  const blocks = blocksFor(applyEnabled(api.readState?.()), id, knownInjectionNames(api.rootCtx))
-  const signature = JSON.stringify([[...blocks.sections].sort(), [...blocks.contexts].sort()])
-  // 会话沙盒第 2 步：受控档 / 来源包拦下的工具（Agent Teams 的工具注册在 agent 自己作用域，restrict 拦不住，只能在装配结果里滤掉）。
+  const blocks = blocksFor(applyEnabled(api.readState?.()), id, known)
+  // 会话沙盒第 2 步：受控档 / 来源包拦下的工具：
+  // · 0.2.x：Agent Teams 的工具注册在 agent 自己作用域，restrict 拦不住，在装配结果里滤掉；
+  // · 0.3.0+：装配瀑布不控制 tools，但工具迁到了预设父层，改由 `tools.restrict({ deny })` 真实拦截。
   const toolBlocks = blocks.tools
+  const { toolService, denied } = deniedInheritedTools(api, scope, toolBlocks)
+  const signature = JSON.stringify([[...blocks.sections].sort(), [...blocks.contexts].sort(), denied])
   const withTools = (value) =>
     toolBlocks === undefined || !Array.isArray(value?.tools) ? value : { ...value, tools: value.tools.filter((tool) => !toolBlocks.has(tool?.name)) }
   let holder = BLOCK_HOLDERS.get(id)
@@ -885,14 +1178,23 @@ export function applyAssemblyBlocks(api, id, scope, result, latch) {
     releaseBlockHolder(id)
     holder = undefined
   }
-  if (blocks.sections.size === 0 && blocks.contexts.size === 0) return withTools(result)
+  if (blocks.sections.size === 0 && blocks.contexts.size === 0 && denied.length === 0) return withTools(result)
   if (holder === undefined) {
-    holder = { signature, disposers: [] }
+    holder = { signature, disposers: [], toolDenyMounted: false }
     BLOCK_HOLDERS.set(id, holder)
   }
   if (scope !== undefined) {
     neutralizeEntries(api, scope, holder, 'sections', (name) => blocks.sections.has(name))
     neutralizeEntries(api, scope, holder, 'contexts', (name) => blocks.contexts.has(name))
+    if (denied.length > 0 && !holder.toolDenyMounted && typeof toolService?.restrict === 'function') {
+      try {
+        const dispose = toolService.restrict({ deny: denied })
+        if (typeof dispose === 'function') holder.disposers.push(dispose)
+        holder.toolDenyMounted = true
+      } catch {
+        // 忽略。
+      }
+    }
   }
   return withTools({
     ...result,
@@ -919,7 +1221,7 @@ export function applyMessageBlocks(api, payload, incoming, decision) {
   if (typeof id !== 'string') return decision
   notePrestepKinds(id, incoming?.messages)
   // 同 applyAssemblyBlocks：左栏「会话沙盒」开关关掉后，阻断要按 applyEnabled 的视图算，不能读原始 state。
-  const blocks = blocksFor(applyEnabled(api.readState?.()), id, knownInjectionNames(api.rootCtx))
+  const blocks = blocksFor(applyEnabled(api.readState?.()), id, knownInjectionNames(api.rootCtx, payload?.agent))
   if (!hasBlocks(blocks)) return decision
   const { decision: next, dropped } = dropBlockedMessages(decision, blocks)
   if (dropped.length > 0) api.note({ blocked: 'messages', id, dropped })
@@ -980,7 +1282,7 @@ function ensureOverrideSections(api, id, assembly) {
       // 恢复出来的段**沿用原名**：它不是"注册进作用域"（注册那条路已经失败了），而是直接补进
       // 本次 assembly 的返回数组 ⇒ 不会撞 "already registered"，也不存在要由 unlatch 清掉的注册。
       // 名字加后缀反而会让下游按名字找段（例如面板按 name 列出可改项）对不上。
-      nextSections.push({ name, order: globalOrderOf(api.rootCtx, 'sections', name) ?? 1000, text })
+      nextSections.push({ name, order: orderOf(api.rootCtx, 'sections', name) ?? 1000, text })
       added.push(name)
       continue
     }
@@ -997,20 +1299,38 @@ function ensureOverrideSections(api, id, assembly) {
 function ensureToolsBlocker(api) {
   const rootCtx = api.rootCtx
   if (rootCtx === undefined || rootCtx === null || typeof rootCtx.on !== 'function') return
-  if (BLOCKERS.has('root')) return
+  const existing = BLOCKERS.get('root')
+  if (existing !== undefined) {
+    if (typeof existing === 'object' && existing.ctx === rootCtx) return
+    // ctx 换代（插件重载 / 测试换 rootCtx）：先撤旧监听器再挂新监听，防止闭包泄漏。
+    const oldDispose = typeof existing === 'function' ? existing : existing.dispose
+    BLOCKERS.delete('root')
+    try {
+      if (typeof oldDispose === 'function') oldDispose()
+    } catch {
+      // 忽略旧 ctx 抛错。
+    }
+  }
   const dispose = rootCtx.on(
     'system-prompt/assemble',
     async (assembly, context, next) => {
       const result = await next()
+      const scope = context?.scope ?? context?.agent
       const id = context?.scope?.id ?? context?.agent?.id
-      // 工具清单：注册表（与放行无关）优先；装配观察到的名字作为补充（含 scope 局部工具）。
+      // 工具清单：注册表（与放行无关）优先；装配观察到的名字作为补充（兼容 0.2.x `result.tools` 与 0.3.0+ `context.toolStep.declarations` / `visible()`）。
+      let registryService
       try {
-        const { tools: registryService } = resolveServices(context?.agent, api.rootCtx)
-        rememberToolNames(restrictableToolNames(registryService.service, context?.agent))
+        registryService = resolveServices(context?.agent ?? scope, api.rootCtx).tools
+        rememberToolNames(restrictableToolNames(registryService.service, context?.agent ?? scope))
       } catch {
         // 忽略。
       }
-      rememberToolNames((result?.tools ?? []).map((tool) => tool?.name))
+      const observedToolNames = Array.isArray(result?.tools)
+        ? result.tools.map((tool) => tool?.name).filter((name) => typeof name === 'string')
+        : Array.isArray(context?.toolStep?.declarations)
+          ? context.toolStep.declarations.map((tool) => tool?.name).filter((name) => typeof name === 'string')
+          : visibleToolNames(registryService?.service, scope)
+      rememberToolNames(observedToolNames)
       // 段的原文（UI 要显示出来给用户改；工具类段的 text 也只是"说明文字"，
       // 真正决定调用格式的 schema 走 request.header.tools，不在这里）。
       for (const section of result?.sections ?? []) {
@@ -1024,11 +1344,9 @@ function ensureToolsBlocker(api) {
         ASSEMBLIES.set(id, {
           sections: (result?.sections ?? []).map((section) => section.name),
           contexts: (result?.contexts ?? []).map((entry) => entry.name),
-          tools: (result?.tools ?? []).length,
+          tools: observedToolNames.length,
           // 工具名也存下来：它是"放行哪些工具"UI 的清单来源（Assembly 看到的即模型看到的）。
-          toolNames: (result?.tools ?? [])
-            .map((tool) => tool?.name)
-            .filter((name) => typeof name === 'string'),
+          toolNames: observedToolNames,
           at: Date.now(),
         })
       }
@@ -1037,13 +1355,12 @@ function ensureToolsBlocker(api) {
       const latch = typeof id === 'string' ? api.latches.get(id) : undefined
       const frozen = latch?.frozenLevers
       // 拦上下文：suppressRuntimeContext 只去掉"可选"上下文，`required: true` 的（核心的
-      // `subagent:identity`、工作目录 `working-directory:current` …）照样进运行时快照，而且 0.2.x 的
+      // `subagent:identity`、工作目录 `working-directory:current` …）照样进运行时快照，而且 0.2.x / 0.3.x 的
       // agent-loop 在 step() 里会 refreshContext() 重算快照、绕过 pre-step 直接写进会话 ⇒
       // 只能在注册表层面把它们清掉（见 neutralizeRequiredContexts）。
       let neutralized = []
       // 重挂 / state-write 之后 contextsSuppressed 可能丢掉（实测 turn 3 的 runtime-context 泄漏）。
       // frozen.blockContexts 是同一轮冻结的 pure 判据，不依赖挂载期的一次性标志；用它兜底。
-      const scope = context?.scope ?? context?.agent
       if (latch !== undefined && scope !== undefined && (latch.contextsSuppressed === true || frozen?.blockContexts === true)) {
         neutralized = neutralizeRequiredContexts(api, scope, latch)
       }
@@ -1067,7 +1384,7 @@ function ensureToolsBlocker(api) {
     },
     { prepend: true },
   )
-  if (typeof dispose === 'function') BLOCKERS.set('root', dispose)
+  if (typeof dispose === 'function') BLOCKERS.set('root', { dispose, ctx: rootCtx })
 }
 
 /**
@@ -1134,7 +1451,7 @@ function mountLevers(agent, state, api, sink) {
   if (state.levers.blockSections && typeof sp?.section === 'function') {
     if (COMPLETE_CONFLICTS.has(agent?.id)) {
       // 撞过车的会话直接走逐名清空：不再试探，省掉一次注定失败的装配。
-      mountPerNameWipe(sp, rootCtx, agent?.id, overrideSectionNames, push)
+      mountPerNameWipe(sp, rootCtx, agent, overrideSectionNames, push)
     } else if (overrideSectionNames.length > 0) {
       // 【接管】用**一条带正文的 complete 段**一次性替换整份段列表 ⇒ 系统提示 = 用户写的那段，
       // 跟脚本直接调 API 一样。为什么不再用逐名清空：它只认得全局层登记过的名字，
@@ -1213,8 +1530,8 @@ function mountLevers(agent, state, api, sink) {
     const orders = overrides.sectionOrders !== null && typeof overrides.sectionOrders === 'object' ? overrides.sectionOrders : {}
     if (!sectionsFoldedIntoComplete && overrides.sections !== null && typeof overrides.sections === 'object' && typeof sp?.section === 'function') {
       for (const [name, text] of Object.entries(overrides.sections)) {
-        // 优先显式给的 order，其次沿用全局那段的原 order，最后才默认 1000。
-        const order = Number.isFinite(orders[name]) ? orders[name] : (globalOrderOf(rootCtx, 'sections', name) ?? 1000)
+        // 优先显式给的 order，其次沿用全局/预设那段的原 order，最后才默认 1000。
+        const order = Number.isFinite(orders[name]) ? orders[name] : (orderOf(rootCtx, 'sections', name, agent) ?? 1000)
         // 逐条兜底（F20）：撞名抛 "already registered in this scope" 时，以前整条挂载链中断
         // ⇒ 人格段没挂上、后面所有 lever 一起没了（事故 7668928d T6-T8）。现在**跳过这一条、
         // 接着挂别的**，并把缺的段名记进审计。
@@ -1238,7 +1555,7 @@ function mountLevers(agent, state, api, sink) {
     }
     if (overrides.contexts !== null && typeof overrides.contexts === 'object' && typeof sp?.context === 'function') {
       for (const [name, text] of Object.entries(overrides.contexts)) {
-        const order = Number.isFinite(orders[name]) ? orders[name] : (globalOrderOf(rootCtx, 'contexts', name) ?? 1000)
+        const order = Number.isFinite(orders[name]) ? orders[name] : (orderOf(rootCtx, 'contexts', name, agent) ?? 1000)
         push(sp.context({ name, order, text: String(text) }))
       }
     }
@@ -1286,7 +1603,14 @@ export async function prime(api, agent) {
   } catch {
     // 拿不到就算了（清单还能靠装配观察补）。
   }
-  const state = effectiveStateFor(applyEnabled(api.readState()), agent.id)
+  const appliedState = applyEnabled(api.readState())
+  // 受控档 / 来源包按名阻断（含 0.3.0+ 工具 `restrict({ deny })`）：在首轮 ToolStep.capture 之前挂上。
+  try {
+    syncPolicyOnPrime(api, agent, appliedState)
+  } catch {
+    // 策略同步失败不阻塞创建。
+  }
+  const state = effectiveStateFor(appliedState, agent.id)
   // 与 step() 的武装判定保持一致：**只配了注入改写（例如人格预设）**的会话也要急切挂载，
   // 否则首个请求的装配抢在 pre-step 之前 ⇒ 人格段"首轮不生效、第二轮才生效"。
   const hasOverrides = overridesFor(state, agent.id) !== undefined
@@ -1894,7 +2218,7 @@ export async function step(api, payload, decision) {
   if (needsProbe) {
     const probe = async () => {
       const { systemPrompt } = resolveServices(agent, rootCtx)
-      return await systemPrompt?.assemble?.({ agent, scope: agent })
+      return await systemPrompt?.service?.assemble?.({ agent, scope: agent })
     }
     try {
       const result = await probe()
@@ -1905,10 +2229,12 @@ export async function step(api, payload, decision) {
       }
     } catch (error) {
       const message = String(error?.message ?? error)
-      // ★ R14：`pure` preset 的 persona 已经占了 `complete:true` ⇒ 当场换方案，本轮不炸。
+      // ★ R14：DSH `chat`/`minimal` 或 `pure` preset 的 persona 已经占了 `complete:true` ⇒ 当场换方案，本轮不炸。
       if (message.includes('multiple complete prompt sections')) {
-        const swapped = swapToPerNameWipe(agent, state, api, entry, completeDisposer)
+        const currentLatch = latches.get(agent.id)
+        const swapped = swapToPerNameWipe(agent, state, api, currentLatch, completeDisposer)
         completeDisposer = undefined
+        if (currentLatch !== undefined) currentLatch.completeDisposer = undefined
         const conflict = rememberConflict(agent?.id, 'complete-section', message)
         note({ complete_conflict: 'at-pre-step', fell_back: swapped, conflict, id: agent?.id })
         selfCheck = { failed: message, fallback: swapped }

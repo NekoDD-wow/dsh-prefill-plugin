@@ -14504,7 +14504,7 @@ window.__ModuleLoader__.load({
         const ghost = document.createElement('div')
         ghost.textContent = block.name
         ghost.style.cssText =
-          'position:fixed;z-index:99999;pointer-events:none;padding:5px 10px;border-radius:8px;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-secondary);box-shadow:0 8px 24px rgba(0,0,0,.22);font-size:12px;transform:translate(-50%,-50%);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'
+          'position:fixed;z-index:99999;pointer-events:none;padding:5px 10px;border-radius:8px;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);box-shadow:0 8px 24px rgba(0,0,0,.22);font-size:12px;transform:translate(-50%,-50%);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'
         ghost.style.left = event.clientX + 'px'
         ghost.style.top = event.clientY + 'px'
         dragInfo.current = { key: block.key }
@@ -14649,9 +14649,9 @@ window.__ModuleLoader__.load({
               maxWidth: '100%',
               minWidth: 0,
               boxSizing: 'border-box',
-              border: '1px solid var(--dsw-alias-border-secondary)',
+              border: '1px solid var(--dsw-alias-border-l2)',
               borderLeft: '4px solid ' + color,
-              borderTop: '1px solid var(--dsw-alias-border-secondary)',
+              borderTop: '1px solid var(--dsw-alias-border-l2)',
               borderRadius: 10,
               background: overlapGroupActive ? mix('var(--pf-turn)', 8, 'var(--dsw-alias-bg-layer-1)') : 'var(--dsw-alias-bg-layer-1)',
               ...(overlapGroupActive ? { boxShadow: '0 0 0 2px color-mix(in srgb, var(--pf-turn) 45%, transparent)' } : {}),
@@ -14679,9 +14679,9 @@ window.__ModuleLoader__.load({
               : null,
             benchNarrow || block.first.trim() === ''
               ? null
-              : h('span', { style: { ...V.sectionMeta, border: '1px solid var(--dsw-alias-border-secondary)', borderRadius: 999, padding: '0 7px' } }, t('benchFirstTag')),
+              : h('span', { style: { ...V.sectionMeta, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 999, padding: '0 7px' } }, t('benchFirstTag')),
             overlaps.length > 0
-              ? h(PopBadge, { pop: popIf('narrow:' + block.key + ':' + overlaps[0]), 'data-prefill-overlap-narrow': block.key + ':' + overlaps[0], title: t('benchOverlapIcon'), onMouseEnter: () => setBenchHoverOverlap(block.ref), onMouseLeave: () => setBenchHoverOverlap((cur) => (cur === block.ref ? '' : cur)), style: { ...V.sectionMeta, fontWeight: 600, color: 'var(--pf-turn)', background: overlapGroupActive ? mix('var(--pf-turn)', 18, 'transparent') : mix('var(--pf-turn)', 10, 'transparent'), border: '1px solid color-mix(in srgb, var(--pf-turn) 50%, var(--dsw-alias-border-secondary))', borderRadius: 999, padding: '0 7px' } }, t('benchOverlapNarrow').replace('{name}', other ? other.name : overlaps[0]))
+              ? h(PopBadge, { pop: popIf('narrow:' + block.key + ':' + overlaps[0]), 'data-prefill-overlap-narrow': block.key + ':' + overlaps[0], title: t('benchOverlapIcon'), onMouseEnter: () => setBenchHoverOverlap(block.ref), onMouseLeave: () => setBenchHoverOverlap((cur) => (cur === block.ref ? '' : cur)), style: { ...V.sectionMeta, fontWeight: 600, color: 'var(--pf-turn)', background: overlapGroupActive ? mix('var(--pf-turn)', 18, 'transparent') : mix('var(--pf-turn)', 10, 'transparent'), border: '1px solid color-mix(in srgb, var(--pf-turn) 50%, var(--dsw-alias-border-l2))', borderRadius: 999, padding: '0 7px' } }, t('benchOverlapNarrow').replace('{name}', other ? other.name : overlaps[0]))
               : null,
             h(
               'span',
@@ -14705,7 +14705,7 @@ window.__ModuleLoader__.load({
                     benchFocusNext.current = block.key
                     setBenchBlockOpen(block.key, true)
                   },
-                  style: { margin: '4px 8px 8px', padding: '6px 10px', borderRadius: 8, border: '1px dashed var(--dsw-alias-border-secondary)', cursor: 'pointer', fontSize: 12, color: 'var(--dsw-alias-label-secondary)' },
+                  style: { margin: '4px 8px 8px', padding: '6px 10px', borderRadius: 8, border: '1px dashed var(--dsw-alias-border-l2)', cursor: 'pointer', fontSize: 12, color: 'var(--dsw-alias-label-secondary)' },
                 },
                 h('div', { style: { whiteSpace: 'pre-wrap', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical' } }, String(block.first ?? '').trim() !== '' ? block.first : block.text),
                 h('div', { style: { ...V.sectionMeta, marginTop: 2 } }, t('benchFoldedMeta').replace('{n}', String(String(block.first ?? '').length + String(block.text ?? '').length))),
@@ -14821,7 +14821,7 @@ window.__ModuleLoader__.load({
               {
                 key: 'tf-' + towerKey + '-' + list[0].key,
                 'data-prefill-bench-tower': towerKey,
-                style: { width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box', border: '1.5px dashed color-mix(in srgb, ' + color + ' 55%, var(--dsw-alias-border-secondary))', borderRadius: 12, padding: '6px 8px 8px', background: 'color-mix(in srgb, ' + color + ' 4%, transparent)', display: 'flex', flexDirection: 'column', gap: 8 },
+                style: { width: '100%', maxWidth: '100%', minWidth: 0, boxSizing: 'border-box', border: '1.5px dashed color-mix(in srgb, ' + color + ' 55%, var(--dsw-alias-border-l2))', borderRadius: 12, padding: '6px 8px 8px', background: 'color-mix(in srgb, ' + color + ' 4%, transparent)', display: 'flex', flexDirection: 'column', gap: 8 },
               },
               h(
                 'div',
@@ -14897,7 +14897,7 @@ window.__ModuleLoader__.load({
           tower.name,
           // P2-5：「已改」小点新出现时也 pop 一下（和 ⇄ 徽章同一套：打开面板 / 切到这节时已经在的不播）。
           towerEdited(tower) ? h(PopBadge, { pop: popEdited('tower:' + tower.id), 'data-prefill-edited-dot': 'tower:' + tower.id, style: { position: 'absolute', top: -3, right: -3, width: 8, height: 8, borderRadius: 4, background: 'var(--pf-turn)' } }) : null,
-          towerOverlaps(tower) ? h(PopBadge, { pop: popIf('tower:' + tower.id), 'data-prefill-overlap-badge': 'tower:' + tower.id, title: t('benchOverlapIcon'), style: { position: 'absolute', top: -7, right: -7, fontSize: 10, background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-secondary)', borderRadius: '50%', width: 15, height: 15, display: 'flex', alignItems: 'center', justifyContent: 'center' } }, '⇄') : null,
+          towerOverlaps(tower) ? h(PopBadge, { pop: popIf('tower:' + tower.id), 'data-prefill-overlap-badge': 'tower:' + tower.id, title: t('benchOverlapIcon'), style: { position: 'absolute', top: -7, right: -7, fontSize: 10, background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '50%', width: 15, height: 15, display: 'flex', alignItems: 'center', justifyContent: 'center' } }, '⇄') : null,
         )
       }
       const blockButton = (block) => {
@@ -14930,7 +14930,7 @@ window.__ModuleLoader__.load({
           },
           block.name,
           edited ? h(PopBadge, { pop: popEdited('block:' + block.id), 'data-prefill-edited-dot': 'block:' + block.id, style: { position: 'absolute', top: -3, right: -3, width: 8, height: 8, borderRadius: 4, background: 'var(--pf-turn)' } }) : null,
-          overlapOn && !on ? h(PopBadge, { pop: popIf('block:' + block.id), 'data-prefill-overlap-badge': 'block:' + block.id, title: t('benchOverlapIcon'), style: { position: 'absolute', top: -7, right: -7, fontSize: 10, background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-secondary)', borderRadius: '50%', width: 15, height: 15, display: 'flex', alignItems: 'center', justifyContent: 'center' } }, '⇄') : null,
+          overlapOn && !on ? h(PopBadge, { pop: popIf('block:' + block.id), 'data-prefill-overlap-badge': 'block:' + block.id, title: t('benchOverlapIcon'), style: { position: 'absolute', top: -7, right: -7, fontSize: 10, background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '50%', width: 15, height: 15, display: 'flex', alignItems: 'center', justifyContent: 'center' } }, '⇄') : null,
         )
       }
       const openBlockMenu = (event, target) => {
@@ -15029,7 +15029,7 @@ window.__ModuleLoader__.load({
           )
           if (benchBlock !== null && benchBlock.tower !== null && benchBlock.tower !== undefined) rows.push(row('saveframe', t('benchMenuSaveFrame'), () => saveFrameAsTower(benchBlock.tower)))
           if (bench.length > 0) rows.push(row('savebench', t('benchMenuSaveBench'), () => saveWholeBenchAsTower()))
-          rows.push(h('div', { key: 'sep', style: { height: 1, background: 'var(--dsw-alias-border-secondary)', margin: '4px 2px' } }))
+          rows.push(h('div', { key: 'sep', style: { height: 1, background: 'var(--dsw-alias-border-l2)', margin: '4px 2px' } }))
           if (benchBlock !== null && benchBlock.edited) rows.push(row('revert', t('benchMenuRevert'), () => patchBenchBlock(benchBlock.key, revertPatch(benchBlock))))
           if (benchBlock !== null) rows.push(row('drop', t('benchMenuDrop'), () => exitFromBench('block:' + benchBlock.key, isBlockNode(benchBlock.key), () => removeBlockFromBench(benchBlock.key))))
           if (isMine && def !== null) rows.push(row('rename', t('benchMenuRename'), () => renameMyBlock(def)))
@@ -15124,7 +15124,7 @@ window.__ModuleLoader__.load({
               maxHeight: menuMaxH,
               overflowY: 'auto',
               background: 'var(--dsw-alias-bg-layer-1)',
-              border: '1px solid var(--dsw-alias-border-secondary)',
+              border: '1px solid var(--dsw-alias-border-l2)',
               borderRadius: 10,
               boxShadow: '0 12px 32px rgba(0,0,0,.18)',
               padding: 5,
@@ -15358,7 +15358,7 @@ window.__ModuleLoader__.load({
           ...(cardTower !== null ? [towerButton(cardTower)] : []),
           ...visibleTowers.map((tower) => towerButton(tower)),
           (visibleTowers.length > 0 || cardTower !== null) && visibleBlocks.length > 0
-            ? h('span', { key: 'sep', style: { width: 1, height: 20, background: 'var(--dsw-alias-border-secondary)', margin: '0 4px' } })
+            ? h('span', { key: 'sep', style: { width: 1, height: 20, background: 'var(--dsw-alias-border-l2)', margin: '0 4px' } })
             : null,
           visibleBlocks.length > 0 ? h('span', { style: V.sectionMeta }, t('benchBlockGroup')) : null,
           ...visibleBlocks.map((block) => blockButton(block)),
@@ -15430,7 +15430,7 @@ window.__ModuleLoader__.load({
               ...[1, 2].map((round) =>
                 h(
                   'div',
-                  { key: round, style: { border: '1px solid var(--dsw-alias-border-secondary)', borderRadius: 10, overflow: 'hidden' } },
+                  { key: round, style: { border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 10, overflow: 'hidden' } },
                   h(
                     'div',
                     { style: { ...V.row, gap: 8, padding: '6px 10px', background: 'var(--dsw-alias-bg-layer-2)', fontSize: 12 } },
@@ -15443,7 +15443,7 @@ window.__ModuleLoader__.load({
                         .replace('{tok}', num(round === 1 ? benchFirstEstTok : benchRestEstTok)),
                     ),
                   ),
-                  h('div', { style: { margin: '8px 10px', paddingLeft: 8, borderLeft: '3px solid var(--dsw-alias-border-secondary)', color: 'var(--dsw-alias-label-tertiary)', fontFamily: 'ui-monospace,Menlo,monospace', fontSize: 11.5, whiteSpace: 'pre-wrap' } }, '<background> ' + t('benchPreviewShell')),
+                  h('div', { style: { margin: '8px 10px', paddingLeft: 8, borderLeft: '3px solid var(--dsw-alias-border-l2)', color: 'var(--dsw-alias-label-tertiary)', fontFamily: 'ui-monospace,Menlo,monospace', fontSize: 11.5, whiteSpace: 'pre-wrap' } }, '<background> ' + t('benchPreviewShell')),
                   ...previewSegments(round).map((seg) =>
                     h(
                       StrikeSeg,
@@ -15464,7 +15464,7 @@ window.__ModuleLoader__.load({
                       seg.text,
                     ),
                   ),
-                  h('div', { style: { margin: '8px 10px', paddingLeft: 8, borderLeft: '3px solid var(--dsw-alias-border-secondary)', color: 'var(--dsw-alias-label-tertiary)', fontFamily: 'ui-monospace,Menlo,monospace', fontSize: 11.5 } }, '</background>'),
+                  h('div', { style: { margin: '8px 10px', paddingLeft: 8, borderLeft: '3px solid var(--dsw-alias-border-l2)', color: 'var(--dsw-alias-label-tertiary)', fontFamily: 'ui-monospace,Menlo,monospace', fontSize: 11.5 } }, '</background>'),
                 ),
               ),
             ),
@@ -15492,7 +15492,7 @@ window.__ModuleLoader__.load({
           bench.length > 0
             ? h(
                 'div',
-                { style: { border: '1px dashed var(--dsw-alias-border-secondary)', borderRadius: 10, padding: '7px 10px', color: 'var(--dsw-alias-label-tertiary)', fontSize: 12.5, textAlign: 'center', cursor: 'pointer' }, 'data-prefill-bench-add-row': '', onClick: () => addBlockToBench(makeBlock({ id: 'my:' + nextBenchKey(), name: t('benchCustom'), icon: 'pencil', text: '', first: '', checks: [] })) },
+                { style: { border: '1px dashed var(--dsw-alias-border-l2)', borderRadius: 10, padding: '7px 10px', color: 'var(--dsw-alias-label-tertiary)', fontSize: 12.5, textAlign: 'center', cursor: 'pointer' }, 'data-prefill-bench-add-row': '', onClick: () => addBlockToBench(makeBlock({ id: 'my:' + nextBenchKey(), name: t('benchCustom'), icon: 'pencil', text: '', first: '', checks: [] })) },
                 '＋ ' + t('benchCustom'),
               )
             : null,
@@ -15763,7 +15763,9 @@ window.__ModuleLoader__.load({
         if (loreEntry === null) return
         const value = { ...loreEntry, entries: nextEntries, custom: true, source: 'session' }
         // 常驻条目的内容在系统提示里：改动要先确认（会重拼系统提示），确认后落盘 + 重拼。
-        const splice = constantLorePrint(nextEntries) !== constantLorePrint(loreEntries)
+        // 与落盘态 `state.lore` 对比（不要与已提前写入的 `loreDraft` 自比，否则确认回调里 splice 恒为 false）。
+        const persistedEntries = Array.isArray(state?.lore?.[sessionId]?.entries) ? state.lore[sessionId].entries : loreEntries
+        const splice = confirmed === true || constantLorePrint(nextEntries) !== constantLorePrint(persistedEntries)
         if (splice && confirmed !== true && state?.ui?.loreConstWarn !== true) {
           setLoreDraft(value)
           setLoreConstPending({ entries: nextEntries })
@@ -20303,18 +20305,8 @@ window.__ModuleLoader__.load({
           setCardOpen(sessionId, true)
           return
         }
-        // 未开预填装时先打开本会话预填装再弹卡（写前先读整封 state，避免抹掉其他会话）。
-        void fetch(STATE_ROUTE, { method: 'POST' })
-          .then((res) => (res.ok ? res.json() : null))
-          .then((fresh) => {
-            const base = fresh?.state?.prefill !== null && typeof fresh?.state?.prefill === 'object' ? fresh.state.prefill : {}
-            return fetch(STATE_ROUTE, {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ prefill: { ...base, [sessionId]: 'default' }, sessionId }),
-            })
-          })
-          .then((res) => (res && res.ok ? res.json() : null))
+        // 未开预填装时先原子打开本会话预填装再弹卡（sessionPatch 避免并发覆盖其他会话）。
+        void postJson(STATE_ROUTE, { sessionId, slim: true, sessionPatch: { target: sessionId, set: { prefill: 'default' } } })
           .then((data) => {
             if (data) applyEnvelope(data)
             notifyStateChanged()

@@ -21,7 +21,7 @@
  * @module @local/dsh-prefill
  */
 
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import https from 'node:https'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -667,7 +667,7 @@ function readState() {
     state = normalizeState(migrated)
     try {
       mkdirSync(DATA_DIR, { recursive: true })
-      writeFileSync(STATE_FILE, `${JSON.stringify(withLegacyMirror(state), null, 2)}\n`, 'utf8')
+      atomicWriteFileSync(STATE_FILE, `${JSON.stringify(withLegacyMirror(state), null, 2)}\n`)
       mtimeMs = statSync(STATE_FILE).mtimeMs
     } catch {
       // 只读环境：保持内存里的迁移结果。
@@ -722,11 +722,27 @@ function writeQueue(sessionId, list) {
   patchState({ injectQueue })
 }
 
+/** 同目录临时文件 + rename 原子落盘，避免进程中断留下半截损坏 JSON。 */
+function atomicWriteFileSync(file, content) {
+  const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`
+  try {
+    writeFileSync(tmp, content, 'utf8')
+    renameSync(tmp, file)
+  } catch (error) {
+    try {
+      unlinkSync(tmp)
+    } catch {
+      // 忽略清理失败。
+    }
+    throw error
+  }
+}
+
 function writeState(next) {
   mkdirSync(DATA_DIR, { recursive: true })
   // 防降级（会话沙盒第 1 步）：同时写回由规则表推出的旧字段镜像 + 指纹，退回 0.15.2 读同一份文件不丢配置；
   // 读回来时指纹对得上的旧字段直接丢掉（新表为准），对不上的（旧版本改过）整族重新迁移。见 sandbox.js。
-  writeFileSync(STATE_FILE, `${JSON.stringify(withLegacyMirror(next), null, 2)}\n`, 'utf8')
+  atomicWriteFileSync(STATE_FILE, `${JSON.stringify(withLegacyMirror(next), null, 2)}\n`)
   cache = { state: null, mtimeMs: -1 }
   return readState()
 }
@@ -738,6 +754,9 @@ function mergeUi(current, patch) {
 
 function patchState(patch) {
   const current = readState()
+  if (stateReadError !== '') {
+    throw new Error(`state.json unreadable, refusing overwrite: ${stateReadError}`)
+  }
   return writeState(
     normalizeState({
       ...current,
@@ -1600,9 +1619,17 @@ export function apply(ctx) {
     // 标记写不进去不该拖垮插件。
   }
 
+  // 冷启动预加载闸门内核：确保首个 /api/dsh-prefill/state 请求立刻带上 injections/tools 目录。
+  void loadGate()
+
   ctx.effect(
     () => () => {
       for (const agentId of [...latches.keys()]) unlatch(agentId)
+      try {
+        gateCache.module?.disposeBlockers?.()
+      } catch {
+        // 卸载清理不阻断 teardown。
+      }
     },
     'dsh-prefill: dispose every agent latch',
   )
@@ -2352,6 +2379,9 @@ export function apply(ctx) {
     if (event?.type === 'turn/end' && typeof session?.id === 'string') {
       // 「清空本轮填装」到此为止：turn/end 无论正常结束、报错还是被中断都会写（turn-stopping 只在正常收尾时发）。
       skipTurns.delete(session.id)
+      // 异常 / 中断结束的轮不发 agent/turn-stopping：在 turn/end 一并清理 openTurn 并兑现延后重挂。
+      openTurn.delete(session.id)
+      if (pendingReprime.has(session.id)) void flushPendingReprime()
       try {
         const turn = Number(event?.data?.turn)
         const file = sessionLogFile(session.id)
@@ -2359,6 +2389,16 @@ export function apply(ctx) {
       } catch {
         // 落盘时序 / 日志缺失都不影响功能。
       }
+    }
+    // DSH 0.3.0+ 空会话切换 agent preset（如 standard → chat）：清除旧冲突记忆并重新急切挂载 / 探测 R14。
+    if (event?.type === 'agent-preset/selected' && typeof session?.id === 'string') {
+      try {
+        gateCache.module?.clearConflict?.(session.id)
+      } catch {
+        // 忽略。
+      }
+      const live = liveAgents.get(session.id)
+      if (live !== undefined && !openTurn.has(session.id)) void reprimeOne(live, 'agent-preset/selected')
     }
     // 前缀实效（P0-1）：request/header 是「本会话实际用了哪个 provider/model」的权威来源。
     // 必须放在下面那个 early return 之前 —— 否则闸门模块没就位时这条记录会被一起跳过。
@@ -2505,7 +2545,12 @@ export function apply(ctx) {
   })
 
   ctx.on('agent/disposed', ({ agent }) => {
-    if (typeof agent?.id === 'string') liveAgents.delete(agent.id)
+    if (typeof agent?.id === 'string') {
+      liveAgents.delete(agent.id)
+      openTurn.delete(agent.id)
+      pendingReprime.delete(agent.id)
+      unlatch(agent.id)
+    }
   })
 
   // ── 预填装物化：用户真发话、轮次还没开始的那个窗口 ──
@@ -3183,6 +3228,9 @@ export function apply(ctx) {
     const envelope = () => {
       const snapshots = typeof gateCache.module?.snapshots === 'function' ? gateCache.module.snapshots() : {}
       const state = readState()
+      if (stateReadError !== '') {
+        return { ok: false, rev: stateRevision(), plugin: '@local/dsh-prefill', stage: STAGE, stateFile: STATE_FILE, reason: `state unreadable: ${stateReadError}`, stateReadError }
+      }
       const injectQueue = state?.injectQueue !== null && typeof state?.injectQueue === 'object' ? state.injectQueue : {}
       return {
         ok: true,
@@ -3281,11 +3329,15 @@ export function apply(ctx) {
         return out
       }
       const state = readState()
+      if (stateReadError !== '') {
+        return { ok: false, slim: true, slimSessionId: sessionId, rev: stateRevision(), plugin: '@local/dsh-prefill', stage: STAGE, stateFile: STATE_FILE, reason: `state unreadable: ${stateReadError}`, stateReadError }
+      }
       const legacy = withLegacyView(state)
+      const effective = applyEnabled(state)
       const slimState = {}
       for (const [k, v] of Object.entries(legacy)) {
         if (SLIM_SESSION_MAPS.has(k)) slimState[k] = pick(v, true)
-        else if (k === 'armed') slimState[k] = Array.isArray(v) ? v.filter((id) => id === sessionId) : []
+        else if (k === 'armed') slimState[k] = Array.isArray(v) ? v.filter((id) => id === sessionId || id === '*') : []
         else slimState[k] = v
       }
       const snapshotsAll = typeof gateCache.module?.snapshots === 'function' ? gateCache.module.snapshots() : {}
@@ -3298,7 +3350,7 @@ export function apply(ctx) {
       const sbxView = {}
       for (const id of [sessionId, '*']) {
         try {
-          sbxView[id] = sandboxView(legacy, id, obs)
+          sbxView[id] = sandboxView(effective, id, obs)
         } catch {
           // 单个会话视图失败不拖垮响应。
         }
@@ -3558,6 +3610,7 @@ export function apply(ctx) {
             }
             const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : ''
             try {
+              if (gateCache.module === null) await loadGate()
               // 只读：绝不 patchState / reprimeAll（首轮锁定和迁移由闸门负责，轮询路由不该写盘）。
               return Response.json(summaryOf(sessionId), noStore)
             } catch (error) {
@@ -3570,7 +3623,16 @@ export function apply(ctx) {
     )
 
     scope.effect(
-      () => register({ path: PING_ROUTE, methods: ['POST'], requestBody: 'buffered', fetch: async () => Response.json(envelope(), noStore) }),
+      () =>
+        register({
+          path: PING_ROUTE,
+          methods: ['POST'],
+          requestBody: 'buffered',
+          fetch: async () => {
+            if (gateCache.module === null) await loadGate()
+            return Response.json(envelope(), noStore)
+          },
+        }),
       'dsh-prefill: ping route',
     )
 
@@ -3618,6 +3680,7 @@ export function apply(ctx) {
             })()
             const respondEnvelope = () => (wantSlim && summarySession !== '' ? envelopeFor(summarySession) : envelope())
             try {
+              if (gateCache.module === null) await loadGate()
               // 「恢复开局时的预设」（issue #19 B）：`{ restoreOpening: 会话 }` ⇒ 用 state.locked[会话] 里的快照换回配置，
               // 下一轮生效，历史不动。补丁由服务端按最新状态现算（别的键一概不收）；每轮注入沿用快照自己的 since。
               let restored
